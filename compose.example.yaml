@@ -1,0 +1,32 @@
+# Merge into an existing Storyteller installation. Keep its volumes, ports,
+# secrets and existing networks. If web uses custom networks, retain those
+# in place of "default" below and add "estie-private" alongside them.
+services:
+  web:
+    image: registry.gitlab.com/storyteller-platform/storyteller:web-v3.0.0-beta.72
+    networks:
+      - default
+      - estie-private
+  estie:
+    image: ${ESTIE_IMAGE:-ghcr.io/pricci1/storyteller-rk3588:v3.0.0-beta.72-estie-rk3588}
+    pull_policy: ${ESTIE_PULL_POLICY:-missing}
+    restart: unless-stopped
+    init: true
+    environment:
+      ESTIE_API_KEY: ${ESTIE_API_KEY:?Set an Estie API key in the Compose .env file}
+    devices:
+      - ${RKNN_NPU_DEVICE:-/dev/dri/by-path/platform-fdab0000.npu-card}:/dev/dri/card1:rw
+    group_add:
+      - ${RKNN_NPU_GID:?Set the numeric group ID of the host NPU device}
+    volumes:
+      - type: bind
+        source: ${QUARTZNET_MODEL_DIR:-./data/ghost-story/models/quartznet15x5-en}
+        target: /models/quartznet15x5-en
+        read_only: true
+        bind:
+          create_host_path: false
+    networks:
+      - estie-private
+networks:
+  estie-private:
+    internal: true

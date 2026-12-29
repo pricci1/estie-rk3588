@@ -6,7 +6,7 @@
 
 // One fixed-size QuartzNet window per request. Keep vendor logs off the pipe.
 int main(void) {
-    // Storyteller can terminate the spawning thread without running JS cleanup.
+    // The Ghost Story worker can terminate without running JS cleanup.
     if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() == 1) return 1;
     FILE *reply = fdopen(dup(STDOUT_FILENO), "wb");
     if (!reply || dup2(STDERR_FILENO, STDOUT_FILENO) < 0) return 1;

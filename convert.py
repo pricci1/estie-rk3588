@@ -5,7 +5,7 @@ from rknn.api import RKNN
 model = onnx.load('/models/quartznet15x5-en/model.onnx')
 graph = model.graph
 
-# Storyteller pads each 38 s window by 256 samples on each side.
+# Ghost Story pads each 38 s window by 256 samples on each side.
 # Keep normalization and the final dilated convolution (86-sample padding,
 # beyond the RK3588 register limit) in the original floating-point graph.
 signal = helper.make_tensor_value_info('signal', 1, [1, 1, 608512])

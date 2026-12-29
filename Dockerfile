@@ -1,6 +1,3 @@
-# A tag or a digest reference. CI passes the exact ARM64 digest.
-ARG STORYTELLER_IMAGE=registry.gitlab.com/storyteller-platform/storyteller:web-v3.0.0-beta
-
 # Converts the ONNX model. On x86_64 it needs no NPU; on ARM64 it does.
 FROM python:3.12-slim-bookworm AS compiler
 WORKDIR /build
@@ -21,10 +18,26 @@ ADD --checksum=sha256:4b6cc575bedf8952b13db4b1190fa3b3d2ac213f00be774ff6ccd19d65
 COPY encoder.c .
 RUN chmod 644 librknnrt.so && gcc -O2 -Wall encoder.c -L. -lrknnrt -Wl,-rpath,'$ORIGIN' -o encoder
 
-FROM ${STORYTELLER_IMAGE}
+FROM node:24-bookworm-slim
+WORKDIR /app
 # Links a pushed GHCR package to this repository.
 LABEL org.opencontainers.image.source=https://github.com/pricci1/storyteller-rk3588
-RUN --mount=type=bind,source=patch.mjs,target=/tmp/patch.mjs node /tmp/patch.mjs
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+# Transformers 4.4 loads a second, incompatible native ONNX runtime on arm64.
+RUN ONNXRUNTIME_NODE_INSTALL=skip npm install --no-audit --no-fund \
+    estie@0.1.3 @storyteller/ghost-story@0.4.2 @huggingface/transformers@4.3.0 && npm cache clean --force
+COPY rk3588.mjs node_modules/@storyteller/ghost-story/dist/emission/
+RUN node --input-type=module <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs'
+const file = 'node_modules/@storyteller/ghost-story/dist/emission/ConvCtcOnnx.js'
+const source = readFileSync(file, 'utf8')
+const hook = 'const session = await InferenceSession.create('
+if (source.split(hook).length !== 2) throw Error('Ghost Story session hook changed')
+writeFileSync(file, `import { createQuartzSession } from './rk3588.mjs'\n` +
+  source.replace(hook, 'const session = await createQuartzSession('))
+await import('@storyteller/ghost-story')
+JS
 COPY --from=encoder /build/encoder /build/librknnrt.so /opt/rknn/
 COPY build/body.rknn build/front.onnx build/tail.onnx /opt/rknn/
-COPY rk3588.mjs work-dist/
+USER node
+CMD ["node", "node_modules/estie/dist/bin.js", "serve", "--host", "0.0.0.0", "--device", "cpu", "--batch-size", "1", "--model-dir", "/models"]

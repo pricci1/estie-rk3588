@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: Rebuild even if this upstream digest already has a candidate
+        description: Rebuild even if this upstream digest already has an Estie candidate
         type: boolean
 
 permissions: {}
@@ -39,7 +39,7 @@ jobs:
         run: |
           digest=$(docker buildx imagetools inspect --raw registry.gitlab.com/storyteller-platform/storyteller:web-v3.0.0-beta |
             jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64").digest')
-          title="Verify candidate for upstream ${digest:7:12}"
+          title="Verify Estie candidate for upstream ${digest:7:12}"
           # A successful candidate opens an issue, which records that this digest is done.
           # Only the workflow's own issues count. `gh issue list --author` cannot filter by the bot.
           titles=$(gh api --paginate "repos/$GITHUB_REPOSITORY/issues?state=all&creator=github-actions%5Bbot%5D&per_page=100" --jq '.[].title')
@@ -62,25 +62,24 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends ffmpeg
           ./ci.sh "$DIGEST"
 
-      # On by default per the owner's decision. Set the repository variable
-      # PUBLISH_CANDIDATES to false to turn it off. See "Publishing" in README.md.
+      # Set the repository variable PUBLISH_CANDIDATES to false to build only.
       - name: Publish the candidate to GHCR
         id: publish
         if: steps.upstream.outputs.build == 'true' && vars.PUBLISH_CANDIDATES != 'false'
         env:
           DIGEST: ${{ steps.upstream.outputs.digest }}
         run: |
-          image=ghcr.io/${GITHUB_REPOSITORY,,}:candidate-${DIGEST:7:12}-${GITHUB_SHA:0:7}
+          repo=ghcr.io/${GITHUB_REPOSITORY,,}
+          image=$repo:estie-candidate-${DIGEST:7:12}-${GITHUB_SHA:0:7}
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker tag storyteller-rk3588:candidate "$image"
+          docker tag estie-rk3588:candidate "$image"
           docker push "$image"
           digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
           if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
             echo "Could not read the pushed candidate digest." >&2
             exit 1
           fi
-          echo "image=$image" >> "$GITHUB_OUTPUT"
-          echo "ref=$image@$digest" >> "$GITHUB_OUTPUT"
+          echo "ref=$repo@$digest" >> "$GITHUB_OUTPUT"
 
       - name: Open the hardware verification issue
         if: steps.upstream.outputs.build == 'true'
@@ -90,12 +89,12 @@ jobs:
           IMAGE_REF: ${{ steps.publish.outputs.ref }}
         run: |
           if [[ -n $IMAGE_REF ]]; then
-            command="bash rknn/build.sh --check $IMAGE_REF"
-            scope="This checks the published image by digest."
+            command="bash rknn/build.sh --check $IMAGE_REF $DIGEST"
+            scope="This checks the published Estie sidecar and stock Storyteller, both pinned by digest. Closing this issue as completed makes the published sidecar eligible for a verified release."
             candidate="- Candidate image: \`$IMAGE_REF\`"
           else
             command="bash rknn/build.sh $DIGEST"
-            scope="Nothing was published, so this checks a new build made on the board, not the one CI made."
+            scope="Nothing was published. This checks a local build made on the board; there is no image to promote."
             candidate="- Candidate image: not published"
           fi
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file - <<EOF
@@ -113,5 +112,5 @@ jobs:
           $command
           \`\`\`
 
-          $scope Close this issue as completed only after it prints \`NPU check passed\`. Closing it as completed promotes the published image to a verified release and moves \`:latest\`.
+          $scope Close this issue as completed only after it prints \`NPU check passed\`.
           EOF

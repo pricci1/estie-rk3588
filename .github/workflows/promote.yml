@@ -21,7 +21,8 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.issue.state_reason == 'completed' &&
        github.event.issue.user.login == 'github-actions[bot]' &&
-       startsWith(github.event.issue.title, 'Verify candidate for upstream '))
+       startsWith(github.event.issue.title, 'Verify Estie candidate for upstream ') &&
+       contains(github.event.issue.body, 'Candidate image: `ghcr.io/'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -48,11 +49,11 @@ jobs:
           title=$(jq -r .title <<<"$issue")
           body=$(jq -r .body <<<"$issue")
           if [[ $state != closed || $reason != completed || $author != 'github-actions[bot]' || $author_type != Bot ||
-                $title != 'Verify candidate for upstream '* ]]; then
+                $title != 'Verify Estie candidate for upstream '* ]]; then
             echo "Issue #$ISSUE is not a completed verification issue." >&2
             exit 1
           fi
-          short=${title#Verify candidate for upstream }
+          short=${title#Verify Estie candidate for upstream }
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           upstream=$(grep -oE 'Upstream ARM64 digest: .?sha256:[0-9a-f]{64}' <<<"$body" | grep -oE 'sha256:[0-9a-f]{64}' | head -1 || true)
           candidate=$(grep -oE 'Candidate image: .?ghcr\.io/[^ ]+@sha256:[0-9a-f]{64}' <<<"$body" | grep -oE 'ghcr\.io/[^ ]+@sha256:[0-9a-f]{64}' | head -1 || true)
@@ -88,7 +89,7 @@ jobs:
             exit 1
           fi
           version=${upstream_tag#web-}
-          release="$version-rk3588"
+          release="$version-estie-rk3588"
           echo "Releasing $release from upstream $upstream_tag"
 
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
@@ -102,12 +103,12 @@ jobs:
             echo "$image:$release already points to $existing_digest, not the verified $before; refusing to overwrite." >&2
             exit 1
           fi
-          # :latest only moves forward to the highest verified release version.
+          # Keep the legacy patched-web tags intact. estie-latest only moves forward.
           releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' |
-            grep -E '^v.*-rk3588$' || true)
-          newest=$(printf '%s\n%s\n' "$releases" "$release" | grep -E '^v.*-rk3588$' | sort -V | tail -1)
+            grep -E '^v3\.0\.0-beta\.[0-9]+-estie-rk3588$' || true)
+          newest=$(printf '%s\n%s\n' "$releases" "$release" | sort -V | tail -1)
           tags=(--tag "$image:$release")
-          if [[ $newest == "$release" ]]; then tags+=(--tag "$image:latest"); fi
+          if [[ $newest == "$release" ]]; then tags+=(--tag "$image:estie-latest"); fi
           docker buildx imagetools create --prefer-index=false "${tags[@]}" "$candidate"
           after=$(docker buildx imagetools inspect "$image:$release" --format '{{.Manifest.Digest}}')
           if [[ $after != "$before" ]]; then
@@ -115,9 +116,9 @@ jobs:
             exit 1
           fi
           if [[ $newest == "$release" ]]; then
-            latest=$(docker buildx imagetools inspect "$image:latest" --format '{{.Manifest.Digest}}')
+            latest=$(docker buildx imagetools inspect "$image:estie-latest" --format '{{.Manifest.Digest}}')
             if [[ $latest != "$before" ]]; then
-              echo "latest does not match the verified digest $before." >&2
+              echo "estie-latest does not match the verified digest $before." >&2
               exit 1
             fi
           fi
@@ -127,33 +128,25 @@ jobs:
             # Target main, not the integration commit: GITHUB_TOKEN lacks the
             # workflows scope needed to release an older commit across workflow edits.
             release_url=$(gh release create "$release" --repo "$GITHUB_REPOSITORY" --target main \
-              --title "Storyteller $version on RK3588" --notes-file - <<EOF
-          Verified RK3588 NPU image for Storyteller \`$upstream_tag\`.
+              --title "Estie RK3588 for Storyteller $version" --notes-file - <<EOF
+          Verified Estie RK3588 sidecar for stock Storyteller \`$upstream_tag\`.
 
           - Pull: \`docker pull $image:$release\`
-          - Rolling tag: \`$image:latest\` moves to the newest verified image
-          - Image digest: \`$before\`
+          - Rolling tag: \`$image:estie-latest\` moves to the newest verified sidecar
+          - Estie sidecar digest: \`$before\`
           - Upstream Storyteller ARM64 digest: \`$upstream\`
           - Integration commit: \`$commit\`
           - Verification: #$ISSUE
 
-          Use it in Compose in place of building locally:
-
-          \`\`\`yaml
-          image: $image:latest
-          pull_policy: always
-          devices:
-            - /dev/dri/by-path/platform-fdab0000.npu-card:/dev/dri/card1:rw
-          \`\`\`
-
-          See the README for setup, model settings and licensing notes.
+          Keep the stock image on \`web\` and put \`$image:$release\` on \`estie\`.
+          See the README and Compose example for the private network, API key and model settings.
           EOF
             )
           fi
           if [[ $newest == "$release" ]]; then
-            moved="\`$image:$release\` and \`$image:latest\` now point to digest \`$before\`."
+            moved="\`$image:$release\` and \`$image:estie-latest\` now point to digest \`$before\`."
           else
-            moved="\`$image:$release\` points to digest \`$before\`; \`:latest\` stays on the newer verified release \`$newest\`."
+            moved="\`$image:$release\` points to digest \`$before\`; \`:estie-latest\` stays on the newer verified release \`$newest\`."
           fi
           gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" \
             --body "Promoted to verified release [$release]($release_url): $moved"
