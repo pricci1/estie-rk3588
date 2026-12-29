@@ -1,74 +1,79 @@
 # Storyteller v3 on the RK3588 NPU
 
-Unofficial English QuartzNet acceleration for [Storyteller](https://gitlab.com/storyteller-platform/storyteller) on the Orange Pi 5 Plus, tested with `v3.0.0-beta.72`. The NPU runs most of the model on full 38-second windows. The CPU handles the audio frontend, final layers, shorter windows, and fallback if the NPU fails.
+Unofficial NPU acceleration for English audiobook alignment in [Storyteller](https://gitlab.com/storyteller-platform/storyteller). The NPU runs most of QuartzNet on full 38-second windows; the CPU handles the audio frontend, final layers, shorter windows, and fallback.
 
-On a 10h 09m English audiobook, emission generation took 8m 59s and the full read-aloud job took 10m 48s. There was no full-book CPU comparison. On a separate 91-second synthetic fixture, the hybrid path took 1.97s versus 3.48s on stock CPU on the same Pi.
+Tested on an Orange Pi 5 Plus with Storyteller `v3.0.0-beta.72`.
 
-## Pull a verified image
+## Getting started
 
-Verified images are published to GitHub Container Registry as `ghcr.io/pricci1/storyteller-rk3588:<version>-rk3588`, for example `v3.0.0-beta.72-rk3588`. The `:latest` tag moves to the newest verified image whenever a candidate passes hardware verification. See [Releases](https://github.com/pricci1/storyteller-rk3588/releases) for the version list and verification notes.
+You need an existing Storyteller Docker Compose installation on ARM64 Linux with a working Rockchip NPU driver.
+
+1. Run an English QuartzNet job on stock Storyteller to download the original model.
+2. Merge the following into your `web` service, keeping volumes, secrets, ports, and other settings:
+
+   ```yaml
+   image: ghcr.io/pricci1/storyteller-rk3588:latest
+   pull_policy: always
+   devices:
+     - /dev/dri/by-path/platform-fdab0000.npu-card:/dev/dri/card1:rw
+   ```
+
+   Adjust the host NPU path if necessary; keep `/dev/dri/card1` inside the container.
+
+3. With Storyteller idle and backed up, deploy or update:
+
+   ```sh
+   docker compose pull web
+   docker compose up -d --wait web
+   ```
+
+4. In Storyteller, select **local CTC**, **English QuartzNet**, **CPU**, **FP32**, and **batch size 1**. Run a new read-aloud job and check the logs:
+
+   ```text
+   [rk3588] QuartzNet: encoded 38 s on NPU
+   ```
+
+   The UI may still show CPU. Cached emissions do not rerun inference.
+
+The `latest` tag tracks the newest hardware-verified image. Pin a version (e.g. `v3.0.0-beta.72-rk3588`) for reproducibility. See [Releases](https://github.com/pricci1/storyteller-rk3588/releases).
+
+## Build locally
+
+Install Docker BuildKit, `flock`, and FFmpeg with `flite` support. From the directory containing your Storyteller `compose.yaml`:
 
 ```sh
-docker pull ghcr.io/pricci1/storyteller-rk3588:latest
+git clone https://github.com/pricci1/storyteller-rk3588 rknn
+bash rknn/build.sh
 ```
 
-Use it in your Storyteller web service in place of building locally, keeping your volumes, secrets, ports and other settings:
+The script expects the downloaded model at `data/ghost-story/models/quartznet15x5-en`. Adjust `model` and the host NPU device path in `build.sh` if needed.
 
-```yaml
-image: ghcr.io/pricci1/storyteller-rk3588:latest
-pull_policy: always
-devices:
-  - /dev/dri/by-path/platform-fdab0000.npu-card:/dev/dri/card1:rw
+It builds from `web-v3.0.0-beta` by default (or pass a tag such as `web-v3.0.0-beta.72` or an ARM64 digest), checks server health, and tests NPU inference before tagging the verified image.
+
+In the Compose snippet above, change `image` to `storyteller-rk3588:current` and `pull_policy` to `never`, then redeploy with `docker compose up -d --wait web`.
+
+To upgrade:
+
+```sh
+git -C rknn switch main
+git -C rknn pull
+bash rknn/build.sh
 ```
 
-To update when a new release is verified, run `docker compose pull web && docker compose up -d --wait web` (or let `pull_policy: always` check on the next Compose start). Pin a version tag such as `v3.0.0-beta.72-rk3588` for reproducibility. The model still has to be downloaded once by a stock Storyteller run, as described below; the image contains the converted model, not your books or database.
+Redeploy after a successful build. Failed builds leave the working image in place. The script saves the prior image as `storyteller-rk3588:previous` if the running container is named `storyteller`; adjust the name in `build.sh` otherwise. Check database migration compatibility before rolling back.
 
-## Build it on the board
+## Preliminary timings
 
-1. In the directory that holds your Storyteller `compose.yaml`, run `git clone https://github.com/pricci1/storyteller-rk3588 rknn`.
-2. Use an ARM64 Linux host with a working Rockchip NPU driver, Docker BuildKit, `flock`, and FFmpeg with `flite`. The script expects `/dev/dri/by-path/platform-fdab0000.npu-card` on the host. Adjust the host device path in both `build.sh` and Compose if yours differs; keep `/dev/dri/card1` inside the container.
-3. Run an English QuartzNet job on stock Storyteller first so it downloads the model package. The script expects it at `data/ghost-story/models/quartznet15x5-en` relative to your Compose file; adjust `model` in `build.sh` if your data directory differs.
-4. Run `bash rknn/build.sh`. It builds from the latest `web-v3.0.0-beta`; pass a tag (`web-v3.0.0-beta.72`) or an ARM64 digest (`sha256:...`) to pin it. The script starts a disposable server, checks its health, and runs a real NPU inference test before tagging the result `storyteller-rk3588:current`.
-5. Merge this into your Storyteller web service, keeping its volumes, secrets, ports and other settings. When the service is idle and backed up, redeploy it with Compose.
+Using a model converted on the Pi, a single 10h 09m English audiobook took 10m 48s to process in a read-aloud job, including 8m 59s for emission generation. No full-book CPU comparison was performed. A separate 91-second synthetic fixture took 1.97s on the hybrid path versus 3.48s on stock CPU.
 
-```yaml
-image: storyteller-rk3588:current
-pull_policy: never
-devices:
-  - /dev/dri/by-path/platform-fdab0000.npu-card:/dev/dri/card1:rw
-```
+These are isolated observations, not representative performance benchmarks.
 
-In Storyteller, choose local CTC, English QuartzNet, CPU, FP32 and batch size 1. The UI may still say CPU; look for `[rk3588] QuartzNet: encoded 38 s on NPU` in the logs. Cached emissions do not rerun inference.
+## Candidate images
 
-For upgrades, run `git -C rknn switch main && git -C rknn pull` and the build script again before redeploying. It leaves the working image in place if the build or check fails. When the running container is named `storyteller`, the script keeps its prior image as `storyteller-rk3588:previous`; adjust the name in `build.sh` for other installs. Check database migration compatibility before rolling the image back.
+The daily/on-demand [Candidate workflow](.github/workflows/candidate.yml) checks model file hashes, converts the model on x86_64, builds against the exact upstream ARM64 digest, and tests server health, CPU fallback, and accuracy under emulation. Passing builds publish a `candidate-<digest>-<commit>` tag and open a digest-pinned **Verify candidate** issue. Use **force** to rebuild an existing candidate.
 
-## Hosted candidates
+**Candidates are not hardware-verified.** Follow the issue's digest-pinned `bash rknn/build.sh --check ...` command on an RK3588. Once it prints `NPU check passed`, close the issue as completed.
 
-The [Candidate workflow](.github/workflows/candidate.yml) runs daily and on demand (**Actions → Candidate → Run workflow**). When the ARM64 digest behind `web-v3.0.0-beta` has no candidate yet, `ci.sh`:
+The [Promote workflow](.github/workflows/promote.yml) tags the exact verified image as `<version>-rk3588` and, if newest, `latest`, and publishes a Release. Existing version tags cannot be overwritten with a different digest. If the event was missed, run promotion manually with the issue number.
 
-1. Downloads the model package and checks each file's SHA-256.
-2. Converts it on x86_64, where Rockchip's compiler needs no NPU.
-3. Builds the ARM64 image from that exact digest.
-4. Boots it under emulation, checks its health, and confirms that the patched worker tries the NPU, falls back to CPU, and passes the accuracy check.
-
-A passing run pushes `ghcr.io/pricci1/storyteller-rk3588:candidate-<digest>-<commit>` and opens a "Verify candidate" issue pinned to the pushed image digest. Run the workflow with **force** to rebuild a digest after changing this repository.
-
-**A candidate is not verified.** Hosted runners have no NPU, and the `body.rknn` converted on x86_64 has not yet run on real hardware. The beta.72 results above used a model converted on the Pi. `front.onnx` and `tail.onnx` convert to identical bytes each time; `body.rknn` does not, so it is rebuilt rather than pinned by checksum.
-
-To verify, follow the commands in the issue on an RK3588 and close it as completed once they print `NPU check passed`. Closing it triggers the [Promote workflow](.github/workflows/promote.yml), which retags that exact verified image digest as `<version>-rk3588` and, when it is the newest verified version, `latest`, and publishes a GitHub Release. It refuses to overwrite an existing version tag with a different digest. If an issue was closed before promotion existed or the event was missed, run **Actions → Promote verified candidate → Run workflow** with the issue number. Hardware checks are manual on purpose: do not attach the board to this public repository as a runner.
-
-GitHub turns off scheduled workflows in public repositories after 60 days without repository activity. Re-enable it on the Actions tab if that happens.
-
-## Publishing
-
-Each candidate is pushed to `ghcr.io/pricci1/storyteller-rk3588:candidate-<digest>-<commit>`, and the verification issue pins the exact image digest for `--check` and promotion. The owner chose to publish despite the unresolved terms below. Set the repository variable `PUBLISH_CANDIDATES` to `false` to stop publishing. A new GHCR package inherits access from this public repository. Verify a published image on the board with the digest-pinned `bash rknn/build.sh --check ghcr.io/pricci1/storyteller-rk3588@sha256:...` from the issue.
-
-The right to redistribute parts of the image is not established:
-
-| In the image | Terms found | Open question |
-| --- | --- | --- |
-| Model files in `/opt/rknn` | Converted from NVIDIA's QuartzNet 15x5. The [NGC model card](https://catalog.ngc.nvidia.com/orgs/nvidia/nemo/models/stt_en_quartznet15x5/-) applies the NGC terms, and [NVIDIA's terms](https://developer.nvidia.com/legal/terms) bar distribution unless a product agreement allows it. | NVIDIA staff [have said](https://github.com/NVIDIA-NeMo/Speech/issues/5037) most NeMo speech models are CC-BY-4.0, but the card does not. Storyteller's copy states no model license. |
-| `librknnrt.so` | [RKNN SDK License](https://github.com/airockchip/rknn-toolkit2/blob/master/LICENSE): allows redistributing your own modifications and derivative works, for Rockchip products. | No clause covers redistributing the unmodified library. |
-| Storyteller base image | MIT, with GPL-3.0 parts such as `ghost-story`. | Publishing it carries the GPL's source obligations. |
-
-This is not legal advice.
+Hardware verification is manual. Do not attach the board as a runner to this public repository.
