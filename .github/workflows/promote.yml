@@ -99,7 +99,9 @@ jobs:
 
           release_url=$(gh release view "$release" --repo "$GITHUB_REPOSITORY" --json url --jq .url 2>/dev/null || true)
           if [[ -z $release_url ]]; then
-            release_url=$(gh release create "$release" --repo "$GITHUB_REPOSITORY" --target "$commit" \
+            # Target main, not the integration commit: GITHUB_TOKEN lacks the
+            # workflows scope needed to release an older commit across workflow edits.
+            release_url=$(gh release create "$release" --repo "$GITHUB_REPOSITORY" --target main \
               --title "Storyteller $version on RK3588" --notes-file - <<EOF
           Verified RK3588 NPU image for Storyteller \`$upstream_tag\`.
 
