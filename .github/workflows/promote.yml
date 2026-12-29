@@ -1,0 +1,128 @@
+name: Promote verified candidate
+
+on:
+  issues:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Closed verification issue number (for issues closed before promotion existed)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: promote
+
+jobs:
+  promote:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.issue.state_reason == 'completed' &&
+       github.event.issue.user.login == 'github-actions[bot]' &&
+       startsWith(github.event.issue.title, 'Verify candidate for upstream '))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      issues: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Promote the verified image
+        env:
+          ISSUE: ${{ inputs.issue || github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          issue=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE")
+          state=$(jq -r .state <<<"$issue")
+          reason=$(jq -r '.state_reason // empty' <<<"$issue")
+          author=$(jq -r .user.login <<<"$issue")
+          author_type=$(jq -r .user.type <<<"$issue")
+          title=$(jq -r .title <<<"$issue")
+          body=$(jq -r .body <<<"$issue")
+          if [[ $state != closed || $reason != completed || $author != 'github-actions[bot]' || $author_type != Bot ||
+                $title != 'Verify candidate for upstream '* ]]; then
+            echo "Issue #$ISSUE is not a completed verification issue." >&2
+            exit 1
+          fi
+          short=${title#Verify candidate for upstream }
+          upstream=$(grep -oE 'sha256:[0-9a-f]{64}' <<<"$body" | head -1 || true)
+          candidate=$(grep -oE "ghcr\.io/[^ ]+:candidate-[0-9a-f]{12}-[0-9a-f]{7}" <<<"$body" | head -1 || true)
+          commit=$(grep -oE 'Integration commit: [0-9a-f]{40}' <<<"$body" | awk '{print $3}' || true)
+          if [[ ! $short =~ ^[0-9a-f]{12}$ || -z $upstream || -z $candidate || -z $commit ||
+                ${upstream:7:12} != "$short" || $candidate != *":candidate-${upstream:7:12}-${commit:0:7}" ]]; then
+            echo "Could not read a matching digest, candidate image and commit from issue #$ISSUE." >&2
+            exit 1
+          fi
+          echo "Verified candidate: $candidate (upstream $upstream, commit $commit)"
+
+          # Find the upstream version tag whose ARM64 manifest is the verified digest.
+          repo=storyteller-platform/storyteller
+          token=$(curl -fsS "https://gitlab.com/jwt/auth?service=container_registry&scope=repository:$repo:pull" | jq -r .token)
+          url="https://registry.gitlab.com/v2/$repo/tags/list?n=1000"
+          tags=()
+          while [[ -n $url ]]; do
+            curl -fsS -D /tmp/headers -H "Authorization: Bearer $token" "$url" -o /tmp/tags.json
+            while IFS= read -r tag; do tags+=("$tag"); done < <(jq -r '.tags[]?' /tmp/tags.json | grep -E '^web-v3\.0\.0-beta\.[0-9]+$' || true)
+            next=$(grep -i '^link:' /tmp/headers | grep -oE '<[^>]+>' | tr -d '<>' || true)
+            if [[ -n $next ]]; then url="https://registry.gitlab.com$next"; else url=; fi
+          done
+          upstream_tag=
+          for tag in $(printf '%s\n' "${tags[@]}" | sort -Vr); do
+            digest=$(curl -fsS -H "Authorization: Bearer $token" \
+              -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+              "https://registry.gitlab.com/v2/$repo/manifests/$tag" |
+              jq -r '.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest' | head -1)
+            if [[ $digest == "$upstream" ]]; then upstream_tag=$tag; break; fi
+          done
+          if [[ -z $upstream_tag ]]; then
+            echo "No upstream web-v3.0.0-beta tag has ARM64 digest $upstream." >&2
+            exit 1
+          fi
+          version=${upstream_tag#web-}
+          release="$version-rk3588"
+          image="ghcr.io/$GITHUB_REPOSITORY"
+          echo "Releasing $release from upstream $upstream_tag"
+
+          before=$(docker buildx imagetools inspect "$candidate" --format '{{.Manifest.Digest}}')
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create --prefer-index=false --tag "$image:$release" --tag "$image:latest" "$candidate"
+          after=$(docker buildx imagetools inspect "$image:$release" --format '{{.Manifest.Digest}}')
+          latest=$(docker buildx imagetools inspect "$image:latest" --format '{{.Manifest.Digest}}')
+          if [[ $after != "$before" || $latest != "$before" ]]; then
+            echo "Release tags do not match the verified digest $before." >&2
+            exit 1
+          fi
+
+          release_url=$(gh release view "$release" --repo "$GITHUB_REPOSITORY" --json url --jq .url 2>/dev/null || true)
+          if [[ -z $release_url ]]; then
+            release_url=$(gh release create "$release" --repo "$GITHUB_REPOSITORY" --target "$commit" \
+              --title "Storyteller $version on RK3588" --notes-file - <<EOF
+          Verified RK3588 NPU image for Storyteller \`$upstream_tag\`.
+
+          - Pull: \`docker pull $image:$release\`
+          - Rolling tag: \`$image:latest\` moves to the newest verified image
+          - Image digest: \`$before\`
+          - Upstream Storyteller ARM64 digest: \`$upstream\`
+          - Integration commit: \`$commit\`
+          - Verification: #$ISSUE
+
+          Use it in Compose in place of building locally:
+
+          \`\`\`yaml
+          image: $image:latest
+          pull_policy: always
+          devices:
+            - /dev/dri/by-path/platform-fdab0000.npu-card:/dev/dri/card1:rw
+          \`\`\`
+
+          See the README for setup, model settings and licensing notes.
+          EOF
+            )
+          fi
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" \
+            --body "Promoted to verified release [$release]($release_url): \`$image:$release\` and \`$image:latest\` now point to digest \`$before\`."
+          echo "Published $release_url"

@@ -104,5 +104,5 @@ jobs:
           $command
           \`\`\`
 
-          $scope Close this issue as completed only after it prints \`NPU check passed\`.
+          $scope Close this issue as completed only after it prints \`NPU check passed\`. Closing it as completed promotes the published image to a verified release and moves \`:latest\`.
           EOF

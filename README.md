@@ -4,6 +4,25 @@ Unofficial English QuartzNet acceleration for [Storyteller](https://gitlab.com/s
 
 On a 10h 09m English audiobook, emission generation took 8m 59s and the full read-aloud job took 10m 48s. There was no full-book CPU comparison. On a separate 91-second synthetic fixture, the hybrid path took 1.97s versus 3.48s on stock CPU on the same Pi.
 
+## Pull a verified image
+
+Verified images are published to GitHub Container Registry as `ghcr.io/pricci1/storyteller-rk3588:<version>-rk3588`, for example `v3.0.0-beta.72-rk3588`. The `:latest` tag moves to the newest verified image whenever a candidate passes hardware verification. See [Releases](https://github.com/pricci1/storyteller-rk3588/releases) for the version list and verification notes.
+
+```sh
+docker pull ghcr.io/pricci1/storyteller-rk3588:latest
+```
+
+Use it in your Storyteller web service in place of building locally, keeping your volumes, secrets, ports and other settings:
+
+```yaml
+image: ghcr.io/pricci1/storyteller-rk3588:latest
+pull_policy: always
+devices:
+  - /dev/dri/by-path/platform-fdab0000.npu-card:/dev/dri/card1:rw
+```
+
+To update when a new release is verified, run `docker compose pull web && docker compose up -d --wait web` (or let `pull_policy: always` check on the next Compose start). Pin a version tag such as `v3.0.0-beta.72-rk3588` for reproducibility. The model still has to be downloaded once by a stock Storyteller run, as described below; the image contains the converted model, not your books or database.
+
 ## Build it on the board
 
 1. In the directory that holds your Storyteller `compose.yaml`, run `git clone https://github.com/pricci1/storyteller-rk3588 rknn`.
@@ -36,7 +55,7 @@ A passing run opens a "Verify candidate" issue. Run the workflow with **force** 
 
 **A candidate is not verified.** Hosted runners have no NPU, and the `body.rknn` converted on x86_64 has not yet run on real hardware. The beta.72 results above used a model converted on the Pi. `front.onnx` and `tail.onnx` convert to identical bytes each time; `body.rknn` does not, so it is rebuilt rather than pinned by checksum.
 
-To verify, follow the commands in the issue on an RK3588 and close it once they print `NPU check passed`. Hardware checks are manual on purpose: do not attach the board to this public repository as a runner.
+To verify, follow the commands in the issue on an RK3588 and close it as completed once they print `NPU check passed`. Closing it triggers the [Promote workflow](.github/workflows/promote.yml), which retags that exact verified image digest as `<version>-rk3588` and `latest` and publishes a GitHub Release. If an issue was closed before promotion existed or the event was missed, run **Actions → Promote verified candidate → Run workflow** with the issue number. Hardware checks are manual on purpose: do not attach the board to this public repository as a runner.
 
 GitHub turns off scheduled workflows in public repositories after 60 days without repository activity. Re-enable it on the Actions tab if that happens.
 
