@@ -51,17 +51,17 @@ The [Candidate workflow](.github/workflows/candidate.yml) runs daily and on dema
 3. Builds the ARM64 image from that exact digest.
 4. Boots it under emulation, checks its health, and confirms that the patched worker tries the NPU, falls back to CPU, and passes the accuracy check.
 
-A passing run opens a "Verify candidate" issue. Run the workflow with **force** to rebuild a digest after changing this repository.
+A passing run pushes `ghcr.io/pricci1/storyteller-rk3588:candidate-<digest>-<commit>` and opens a "Verify candidate" issue pinned to the pushed image digest. Run the workflow with **force** to rebuild a digest after changing this repository.
 
 **A candidate is not verified.** Hosted runners have no NPU, and the `body.rknn` converted on x86_64 has not yet run on real hardware. The beta.72 results above used a model converted on the Pi. `front.onnx` and `tail.onnx` convert to identical bytes each time; `body.rknn` does not, so it is rebuilt rather than pinned by checksum.
 
-To verify, follow the commands in the issue on an RK3588 and close it as completed once they print `NPU check passed`. Closing it triggers the [Promote workflow](.github/workflows/promote.yml), which retags that exact verified image digest as `<version>-rk3588` and `latest` and publishes a GitHub Release. If an issue was closed before promotion existed or the event was missed, run **Actions → Promote verified candidate → Run workflow** with the issue number. Hardware checks are manual on purpose: do not attach the board to this public repository as a runner.
+To verify, follow the commands in the issue on an RK3588 and close it as completed once they print `NPU check passed`. Closing it triggers the [Promote workflow](.github/workflows/promote.yml), which retags that exact verified image digest as `<version>-rk3588` and, when it is the newest verified version, `latest`, and publishes a GitHub Release. It refuses to overwrite an existing version tag with a different digest. If an issue was closed before promotion existed or the event was missed, run **Actions → Promote verified candidate → Run workflow** with the issue number. Hardware checks are manual on purpose: do not attach the board to this public repository as a runner.
 
 GitHub turns off scheduled workflows in public repositories after 60 days without repository activity. Re-enable it on the Actions tab if that happens.
 
 ## Publishing
 
-Each candidate is pushed to `ghcr.io/pricci1/storyteller-rk3588:candidate-<digest>-<commit>`, which the verification issue then checks. The owner chose to publish despite the unresolved terms below. Set the repository variable `PUBLISH_CANDIDATES` to `false` to stop publishing. A new GHCR package inherits access from this public repository. Verify a published image on the board with `bash rknn/build.sh --check <image>`.
+Each candidate is pushed to `ghcr.io/pricci1/storyteller-rk3588:candidate-<digest>-<commit>`, and the verification issue pins the exact image digest for `--check` and promotion. The owner chose to publish despite the unresolved terms below. Set the repository variable `PUBLISH_CANDIDATES` to `false` to stop publishing. A new GHCR package inherits access from this public repository. Verify a published image on the board with the digest-pinned `bash rknn/build.sh --check ghcr.io/pricci1/storyteller-rk3588@sha256:...` from the issue.
 
 The right to redistribute parts of the image is not established:
 

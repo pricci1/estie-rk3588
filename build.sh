@@ -22,7 +22,13 @@ hardware=(--network none --device /dev/dri/by-path/platform-fdab0000.npu-card:/d
 
 if [[ -n $check ]]; then
   candidate=$check
-  docker image inspect "$candidate" >/dev/null 2>&1 || docker pull "$candidate"
+  # Pull registry references so a stale local tag cannot hide a newer push.
+  if [[ $candidate == *@sha256:* || $candidate == */* ]]; then
+    docker pull "$candidate"
+  else
+    docker image inspect "$candidate" >/dev/null 2>&1 || docker pull "$candidate"
+  fi
+  echo "Checking $candidate $(docker image inspect "$candidate" --format '{{.RepoDigests}}')"
 else
   args=()
   if (( $# )); then

@@ -70,30 +70,39 @@ jobs:
         env:
           DIGEST: ${{ steps.upstream.outputs.digest }}
         run: |
-          image=ghcr.io/$GITHUB_REPOSITORY:candidate-${DIGEST:7:12}-${GITHUB_SHA:0:7}
+          image=ghcr.io/${GITHUB_REPOSITORY,,}:candidate-${DIGEST:7:12}-${GITHUB_SHA:0:7}
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker tag storyteller-rk3588:candidate "$image"
           docker push "$image"
+          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+          if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "Could not read the pushed candidate digest." >&2
+            exit 1
+          fi
           echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "ref=$image@$digest" >> "$GITHUB_OUTPUT"
 
       - name: Open the hardware verification issue
         if: steps.upstream.outputs.build == 'true'
         env:
           DIGEST: ${{ steps.upstream.outputs.digest }}
           TITLE: ${{ steps.upstream.outputs.title }}
-          IMAGE: ${{ steps.publish.outputs.image }}
+          IMAGE_REF: ${{ steps.publish.outputs.ref }}
         run: |
-          if [[ -n $IMAGE ]]; then
-            command="bash rknn/build.sh --check $IMAGE"
-            scope="This checks the published image."
+          if [[ -n $IMAGE_REF ]]; then
+            command="bash rknn/build.sh --check $IMAGE_REF"
+            scope="This checks the published image by digest."
+            candidate="- Candidate image: \`$IMAGE_REF\`"
           else
             command="bash rknn/build.sh $DIGEST"
             scope="Nothing was published, so this checks a new build made on the board, not the one CI made."
+            candidate="- Candidate image: not published"
           fi
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file - <<EOF
           The hosted build and smoke test passed. **Not verified on RK3588 hardware.**
 
           - Upstream ARM64 digest: \`$DIGEST\`
+          $candidate
           - Integration commit: $GITHUB_SHA
           - Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
 

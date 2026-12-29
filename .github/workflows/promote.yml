@@ -36,6 +36,10 @@ jobs:
           ISSUE: ${{ inputs.issue || github.event.issue.number }}
         run: |
           set -euo pipefail
+          if [[ ! $ISSUE =~ ^[0-9]+$ ]]; then
+            echo "Issue must be a number." >&2
+            exit 1
+          fi
           issue=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE")
           state=$(jq -r .state <<<"$issue")
           reason=$(jq -r '.state_reason // empty' <<<"$issue")
@@ -49,12 +53,13 @@ jobs:
             exit 1
           fi
           short=${title#Verify candidate for upstream }
-          upstream=$(grep -oE 'sha256:[0-9a-f]{64}' <<<"$body" | head -1 || true)
-          candidate=$(grep -oE "ghcr\.io/[^ ]+:candidate-[0-9a-f]{12}-[0-9a-f]{7}" <<<"$body" | head -1 || true)
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          upstream=$(grep -oE 'Upstream ARM64 digest: .?sha256:[0-9a-f]{64}' <<<"$body" | grep -oE 'sha256:[0-9a-f]{64}' | head -1 || true)
+          candidate=$(grep -oE 'Candidate image: .?ghcr\.io/[^ ]+@sha256:[0-9a-f]{64}' <<<"$body" | grep -oE 'ghcr\.io/[^ ]+@sha256:[0-9a-f]{64}' | head -1 || true)
           commit=$(grep -oE 'Integration commit: [0-9a-f]{40}' <<<"$body" | awk '{print $3}' || true)
           if [[ ! $short =~ ^[0-9a-f]{12}$ || -z $upstream || -z $candidate || -z $commit ||
-                ${upstream:7:12} != "$short" || $candidate != *":candidate-${upstream:7:12}-${commit:0:7}" ]]; then
-            echo "Could not read a matching digest, candidate image and commit from issue #$ISSUE." >&2
+                ${upstream:7:12} != "$short" || $candidate != "$image@"* ]]; then
+            echo "Could not read a matching upstream digest, digest-pinned candidate image and commit from issue #$ISSUE." >&2
             exit 1
           fi
           echo "Verified candidate: $candidate (upstream $upstream, commit $commit)"
@@ -84,17 +89,37 @@ jobs:
           fi
           version=${upstream_tag#web-}
           release="$version-rk3588"
-          image="ghcr.io/$GITHUB_REPOSITORY"
           echo "Releasing $release from upstream $upstream_tag"
 
-          before=$(docker buildx imagetools inspect "$candidate" --format '{{.Manifest.Digest}}')
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker buildx imagetools create --prefer-index=false --tag "$image:$release" --tag "$image:latest" "$candidate"
-          after=$(docker buildx imagetools inspect "$image:$release" --format '{{.Manifest.Digest}}')
-          latest=$(docker buildx imagetools inspect "$image:latest" --format '{{.Manifest.Digest}}')
-          if [[ $after != "$before" || $latest != "$before" ]]; then
-            echo "Release tags do not match the verified digest $before." >&2
+          before=$(docker buildx imagetools inspect "$candidate" --format '{{.Manifest.Digest}}')
+          if [[ $before != "${candidate##*@}" ]]; then
+            echo "Candidate reference ${candidate##*@} resolved to $before." >&2
             exit 1
+          fi
+          existing_digest=$(docker buildx imagetools inspect "$image:$release" --format '{{.Manifest.Digest}}' 2>/dev/null || true)
+          if [[ -n $existing_digest && $existing_digest != "$before" ]]; then
+            echo "$image:$release already points to $existing_digest, not the verified $before; refusing to overwrite." >&2
+            exit 1
+          fi
+          # :latest only moves forward to the highest verified release version.
+          releases=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' |
+            grep -E '^v.*-rk3588$' || true)
+          newest=$(printf '%s\n%s\n' "$releases" "$release" | grep -E '^v.*-rk3588$' | sort -V | tail -1)
+          tags=(--tag "$image:$release")
+          if [[ $newest == "$release" ]]; then tags+=(--tag "$image:latest"); fi
+          docker buildx imagetools create --prefer-index=false "${tags[@]}" "$candidate"
+          after=$(docker buildx imagetools inspect "$image:$release" --format '{{.Manifest.Digest}}')
+          if [[ $after != "$before" ]]; then
+            echo "Release tag $release does not match the verified digest $before." >&2
+            exit 1
+          fi
+          if [[ $newest == "$release" ]]; then
+            latest=$(docker buildx imagetools inspect "$image:latest" --format '{{.Manifest.Digest}}')
+            if [[ $latest != "$before" ]]; then
+              echo "latest does not match the verified digest $before." >&2
+              exit 1
+            fi
           fi
 
           release_url=$(gh release view "$release" --repo "$GITHUB_REPOSITORY" --json url --jq .url 2>/dev/null || true)
@@ -125,6 +150,11 @@ jobs:
           EOF
             )
           fi
+          if [[ $newest == "$release" ]]; then
+            moved="\`$image:$release\` and \`$image:latest\` now point to digest \`$before\`."
+          else
+            moved="\`$image:$release\` points to digest \`$before\`; \`:latest\` stays on the newer verified release \`$newest\`."
+          fi
           gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" \
-            --body "Promoted to verified release [$release]($release_url): \`$image:$release\` and \`$image:latest\` now point to digest \`$before\`."
+            --body "Promoted to verified release [$release]($release_url): $moved"
           echo "Published $release_url"
