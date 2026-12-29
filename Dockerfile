@@ -21,7 +21,7 @@ RUN chmod 644 librknnrt.so && gcc -O2 -Wall encoder.c -L. -lrknnrt -Wl,-rpath,'$
 FROM node:24-bookworm-slim
 WORKDIR /app
 # Links a pushed GHCR package to this repository.
-LABEL org.opencontainers.image.source=https://github.com/pricci1/storyteller-rk3588
+LABEL org.opencontainers.image.source=https://github.com/pricci1/estie-rk3588
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 # Transformers 4.4 loads a second, incompatible native ONNX runtime on arm64.
 RUN ONNXRUNTIME_NODE_INSTALL=skip npm install --no-audit --no-fund \

@@ -11,7 +11,7 @@ You need an existing Storyteller Compose installation on ARM64 Linux with a work
 1. Run a job with **local CTC** and **English QuartzNet** on stock Storyteller to download the original model. The default model directory is `data/ghost-story/models/quartznet15x5-en` next to `compose.yaml`. If you keep it elsewhere, set `QUARTZNET_MODEL_DIR` to its host path. The sidecar's non-root user must be able to read the files.
 2. Back up Storyteller and wait for it to go idle. Merge [the Compose example](compose.example.yaml) into your existing `compose.yaml`. Keep your web volumes, ports, secrets and networks. If migrating from the old patched web image, restore the stock image and remove the NPU device mapping from `web`. Only `estie` needs the device.
 3. In your Compose `.env`, set `ESTIE_API_KEY` to a private random value (generate one with `openssl rand -hex 32`). Set `RKNN_NPU_GID` to the output of `stat -Lc %g /dev/dri/by-path/platform-fdab0000.npu-card`. If your host path differs, use it in `stat` and set `RKNN_NPU_DEVICE` to match. Keep `/dev/dri/card1` inside the sidecar. Do not publish an Estie port or add Estie to a public network: the services use authenticated HTTP on the private Docker network.
-4. Choose an Estie image from [Releases](https://github.com/pricci1/storyteller-rk3588/releases) and its matching stock Storyteller version, or [build locally](#build-locally) if no verified sidecar has been released. Set `ESTIE_IMAGE` to the versioned sidecar tag for reproducibility. For a published sidecar, deploy with:
+4. Choose an Estie image from [Releases](https://github.com/pricci1/estie-rk3588/releases) and its matching stock Storyteller version, or [build locally](#build-locally) if no verified sidecar has been released. Set `ESTIE_IMAGE` to the versioned sidecar tag for reproducibility. For a published sidecar, deploy with:
 
    ```sh
    docker compose pull web estie
@@ -21,14 +21,14 @@ You need an existing Storyteller Compose installation on ARM64 Linux with a work
 5. In Storyteller's alignment settings, choose **CTC server**, set its URL to `http://estie:8765` and enter the same API key. Select **English QuartzNet** (`quartznet15x5`), **FP32**, and **batch size 1**. Estie uses `--device cpu` for the ONNX portions of inference.
 6. Run a fresh English read-aloud job with at least 38 seconds of audio. Check `docker compose logs estie` for `[rk3588] QuartzNet: encoded 38 s on NPU`. Cached emissions do not rerun inference. To switch back, select **local CTC** before stopping Estie; the web image stays stock.
 
-`estie-latest` tracks the newest verified sidecar. The old `latest` and `v3.0.0-beta.72-rk3588` tags remain patched web images; never use them on `estie`.
+`estie-latest` tracks the newest verified sidecar in `ghcr.io/pricci1/estie-rk3588`. The old `latest` and `v3.0.0-beta.72-rk3588` tags remain patched web images in `ghcr.io/pricci1/storyteller-rk3588`; never use them on `estie`.
 
 ## Build locally
 
 Install Docker with BuildKit, `flock`, Python 3, OpenSSL and FFmpeg with `flite` support. From the directory containing your Storyteller `compose.yaml`:
 
 ```sh
-git clone https://github.com/pricci1/storyteller-rk3588 rknn
+git clone https://github.com/pricci1/estie-rk3588 rknn
 bash rknn/build.sh
 ```
 

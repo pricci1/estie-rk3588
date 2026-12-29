@@ -8,7 +8,7 @@ services:
       - default
       - estie-private
   estie:
-    image: ${ESTIE_IMAGE:-ghcr.io/pricci1/storyteller-rk3588:v3.0.0-beta.72-estie-rk3588}
+    image: ${ESTIE_IMAGE:-ghcr.io/pricci1/estie-rk3588:v3.0.0-beta.72-estie-rk3588}
     pull_policy: ${ESTIE_PULL_POLICY:-missing}
     restart: unless-stopped
     init: true
