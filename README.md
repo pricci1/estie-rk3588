@@ -40,9 +40,11 @@ To verify, follow the commands in the issue on an RK3588 and close it once they 
 
 GitHub turns off scheduled workflows in public repositories after 60 days without repository activity. Re-enable it on the Actions tab if that happens.
 
-## Publishing is blocked
+## Publishing
 
-The workflow can push `ghcr.io/pricci1/storyteller-rk3588:candidate-<digest>-<commit>`, but it does not by default. The right to redistribute parts of the image is not established:
+Each candidate is pushed to `ghcr.io/pricci1/storyteller-rk3588:candidate-<digest>-<commit>`, which the verification issue then checks. The owner chose to publish despite the unresolved terms below. Set the repository variable `PUBLISH_CANDIDATES` to `false` to stop publishing. A new GHCR package inherits access from this public repository. Verify a published image on the board with `bash rknn/build.sh --check <image>`.
+
+The right to redistribute parts of the image is not established:
 
 | In the image | Terms found | Open question |
 | --- | --- | --- |
@@ -50,4 +52,4 @@ The workflow can push `ghcr.io/pricci1/storyteller-rk3588:candidate-<digest>-<co
 | `librknnrt.so` | [RKNN SDK License](https://github.com/airockchip/rknn-toolkit2/blob/master/LICENSE): allows redistributing your own modifications and derivative works, for Rockchip products. | No clause covers redistributing the unmodified library. |
 | Storyteller base image | MIT, with GPL-3.0 parts such as `ghost-story`. | Publishing it carries the GPL's source obligations. |
 
-This is not legal advice. Once the owner has settled these, set the repository variable `PUBLISH_CANDIDATES` to `true`. A new GHCR package starts private, and making it public cannot be undone. Verify a published image with `bash rknn/build.sh --check <image>`.
+This is not legal advice.

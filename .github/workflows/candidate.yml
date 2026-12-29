@@ -62,11 +62,11 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends ffmpeg
           ./ci.sh "$DIGEST"
 
-      # Off by default: the image holds third-party files that may not be
-      # redistributable. Read "Publishing is blocked" in README.md first.
+      # On by default per the owner's decision. Set the repository variable
+      # PUBLISH_CANDIDATES to false to turn it off. See "Publishing" in README.md.
       - name: Publish the candidate to GHCR
         id: publish
-        if: steps.upstream.outputs.build == 'true' && vars.PUBLISH_CANDIDATES == 'true'
+        if: steps.upstream.outputs.build == 'true' && vars.PUBLISH_CANDIDATES != 'false'
         env:
           DIGEST: ${{ steps.upstream.outputs.digest }}
         run: |
