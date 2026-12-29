@@ -4,21 +4,41 @@ cd "$(dirname "$0")/.."
 exec 9<rknn
 flock -n 9 || { echo 'Another RKNN build is running.' >&2; exit 1; }
 image=storyteller-rk3588
-args=()
-if (( $# > 1 )); then echo "Usage: $0 [upstream-tag]" >&2; exit 2; fi
-if (( $# )); then args=(--build-arg "STORYTELLER_TAG=$1"); fi
+usage() {
+  echo "Usage: $0 [upstream-tag | sha256:<arm64-digest> | --check <image>]" >&2
+  exit 2
+}
+check=
+if [[ ${1:-} == --check ]]; then
+  (( $# == 2 )) || usage
+  check=$2
+elif (( $# > 1 )); then
+  usage
+fi
 model=data/ghost-story/models/quartznet15x5-en
 echo "3a4cf199c53475ae752694bb65989c05755bf6920d8ac8aaf51581a1021bdf2c  $model/model.onnx" | sha256sum -c -
 hardware=(--network none --device /dev/dri/by-path/platform-fdab0000.npu-card:/dev/dri/card1:rw
   --mount "type=bind,src=$PWD/$model,dst=/models/quartznet15x5-en,readonly")
 
-# The ARM compiler needs the NPU, which isn't accessible inside Dockerfile RUN.
-docker build --target compiler -t "$image:compiler" rknn
-mkdir -p rknn/build
-docker run --rm "${hardware[@]}" --user "$(id -u):$(id -g)" --group-add "$(stat -Lc %g /dev/dri/by-path/platform-fdab0000.npu-card)" \
-  -e HOME=/tmp -v "$PWD/rknn/build:/output" "$image:compiler"
-docker build --pull "${args[@]}" -t "$image:candidate" rknn
-candidate=$(docker image inspect "$image:candidate" --format '{{.Id}}')
+if [[ -n $check ]]; then
+  candidate=$check
+  docker image inspect "$candidate" >/dev/null 2>&1 || docker pull "$candidate"
+else
+  args=()
+  if (( $# )); then
+    ref=:$1
+    if [[ $1 == sha256:* ]]; then ref=@$1; fi
+    args=(--build-arg "STORYTELLER_IMAGE=registry.gitlab.com/storyteller-platform/storyteller$ref")
+  fi
+
+  # The ARM compiler needs the NPU, which isn't accessible inside Dockerfile RUN.
+  docker build --target compiler -t "$image:compiler" rknn
+  mkdir -p rknn/build
+  docker run --rm "${hardware[@]}" --user "$(id -u):$(id -g)" --group-add "$(stat -Lc %g /dev/dri/by-path/platform-fdab0000.npu-card)" \
+    -e HOME=/tmp -v "$PWD/rknn/build:/output" "$image:compiler"
+  docker build --pull "${args[@]}" -t "$image:candidate" rknn
+  candidate=$(docker image inspect "$image:candidate" --format '{{.Id}}')
+fi
 
 # Check startup and inference without mounting books, credentials or the database.
 test_id=$(docker run -d "${hardware[@]}" --tmpfs /data:uid=1000,gid=1000 \
@@ -39,6 +59,10 @@ grep -Fxq '[rk3588] QuartzNet: encoded 38 s on NPU' <<<"$result" || {
   echo 'NPU check failed; keeping the current image.' >&2
   exit 1
 }
+if [[ -n $check ]]; then
+  echo "NPU check passed for $check."
+  exit
+fi
 
 running=$(docker inspect --type container storyteller --format '{{.Image}}' 2>/dev/null || true)
 if [[ -n $running && $running != "$candidate" ]]; then
